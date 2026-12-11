@@ -2,7 +2,7 @@
 
 | Transformation | SQL |
 |---|---|
-| Source Qualifier | `select` from `ref()` or `source()`; Source Filter becomes `where`, Select Distinct becomes `distinct` |
+| Source Qualifier | `select` from `ref()` or `source()`; Select Distinct becomes `distinct` (a Source Filter is unsupported) |
 | Expression | `select <expressions>`; variable ports per [ADR 0005](adr/0005-variable-ports-as-window-functions.md) |
 | Filter | `where <condition>` |
 | Joiner, Normal | `inner join` |
@@ -18,7 +18,7 @@
 
 The target is skipped, with the reason, when it needs any of these:
 
-- A setting on a transformation that could change the output and is not translated, including any setting the converter does not know.
+- A setting on a transformation that could change the output and is not translated, including any setting the converter does not know. A Source Qualifier is the exception: only its SQL override, Source Filter and User Defined Join are checked, and any of them skips the target.
 - A default value on an input port (it replaces NULLs or drops rows).
 - A stateful variable port other than the two shapes under [Variable ports](#variable-ports), or one where the row order is unknown.
 - An Aggregator without group-by ports, or an output that reads a column which is neither grouped by nor aggregated.
@@ -34,7 +34,7 @@ The target is skipped, with the reason, when it needs any of these:
 | a variable below it that is a plain copy of an input | `lag()` of that input; on the first row `0`, `''` or `0001-01-01` by type |
 | itself, as `IIF(condition, v + 1, 1)` | a counter: a running `sum()` marks where the condition is false or NULL, and `row_number()` counts within each run |
 
-The initial values follow the PowerCenter Transformation Guide ("Variable Initialization"): variables start at zero, empty string or 01/01/0001, never NULL. A counter's first row is therefore 1 either way.
+The initial values follow the PowerCenter Transformation Guide ("Variable Initialization", read through a search summary because the page refused automated requests): variables start at zero, empty string or 01/01/0001, never NULL. A counter's first row is therefore 1 either way.
 
 The last two need the rows in order. The converter follows the connectors back to a Sorter, through Expressions, Filters and Routers (which may rename the keys). A Union, Joiner, Aggregator or no Sorter at all means no known order. The Sorter's direction, "Null Treated Low" and "Case Sensitive" settings are applied. The Expression then becomes up to four CTEs: `__ordered`, `__previous_row`, `__restarts` and its own.
 

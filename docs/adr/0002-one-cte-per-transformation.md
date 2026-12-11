@@ -1,6 +1,6 @@
 # One CTE per transformation, via an intermediate representation
 
-The converter parses the XML into a graph that knows nothing about SQL, then translates each transformation into one CTE named after it, and assembles every upstream CTE of a target into one query. We chose traceability over readable SQL: each CTE maps back to one box in PowerCenter, any step can be queried while debugging, and supporting a new transformation type means adding one translator.
+The converter parses the XML into a graph that knows nothing about SQL, then translates each transformation into one CTE named after it (a Router into one per output group; an Expression with stateful variable ports gets helper CTEs too, because SQL cannot nest window functions), and assembles every upstream CTE of a target into one query. We chose traceability over readable SQL: each CTE maps back to one box in PowerCenter, any step can be queried while debugging, and supporting a new transformation type means adding one translator.
 
 ## Considered Options
 

@@ -8,7 +8,7 @@ Budget: 240 minutes. Decisions: [ADRs](adr/), [conversion rules](conversion-rule
 pc2dbt/
   parse.py        XML -> intermediate representation (no SQL here)
   expressions.py  PowerCenter expression -> tree -> DuckDB SQL (all function mapping)
-  translate.py    one function per transformation type -> one CTE
+  translate.py    one function per transformation type -> its CTE(s)
   variables.py    variable-port rules (ADR 0005)
   checks.py       conversion warnings
   report.py       conversion report and the warning comments in models

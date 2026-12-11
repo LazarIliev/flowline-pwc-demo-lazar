@@ -46,6 +46,8 @@ Don't write any code until I approve the plan.
 
 ## 4. Implementation, one agent per milestone
 
+The orchestrating agent wrote each subagent's prompt from these replies; those prompts are in the [conversation export](conversation/README.md).
+
 | Step | Reply |
 |---|---|
 | After milestone 0 | "yes, start milestone 1 with new agent" |
@@ -55,3 +57,4 @@ Don't write any code until I approve the plan.
 | After milestone 4 | "yes, start milestone 5 with new agent" |
 | After milestone 5 | "shall I take some new actions in particular to the @output/conversion_report.md ?" |
 | Same | "yes, start milestone 6 with new agent" |
+| After milestone 6 | "yes, start milestone 7 with new agent" |
