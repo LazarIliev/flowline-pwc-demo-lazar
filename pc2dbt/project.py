@@ -7,7 +7,7 @@ report.
 
 import textwrap
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from pc2dbt import checks, report, translate
@@ -52,14 +52,17 @@ def convert(repository):
     # How many times each table is written. Any table in here is read with ref().
     writes = Counter(instance.definition.lower() for _, instance in targets)
 
-    warnings = {m.name: checks.find_warnings(repository, m) for m in repository.mappings}
+    readable = {m.name: readable_part(repository, m) for m in repository.mappings}
+    warnings = {name: checks.find_warnings(repository, m) for name, m in readable.items()}
 
     models, skipped = [], []
     for mapping, instance in targets:
         # A warning applies to a target if the flagged step is upstream of it.
-        steps = {s.name for s in upstream_instances(mapping, instance.name)} | {instance.name}
+        feeders = upstream_instances(readable[mapping.name], instance.name)
+        steps = {s.name for s in feeders} | {instance.name}
         own_warnings = [w for w in warnings[mapping.name] if w.step in steps]
         try:
+            check_references(repository, mapping, instance.name)
             if writes[instance.definition.lower()] > 1:
                 raise Unsupported(f"table {instance.definition} is written by more than one target")
             model = build_model(repository, mapping, instance, set(writes))
@@ -76,6 +79,61 @@ def convert(repository):
         header, rest = model.sql.split("\n", 1)
         model.sql = f"{header}\n{report.sql_comment(model)}{rest}"
     return models, skipped
+
+
+def missing_reference(repository, mapping, instance_name):
+    """Why we cannot look up what an instance is, or None if we can."""
+    instance = mapping.instances.get(instance_name)
+    if instance is None:
+        return f"{instance_name}: the mapping refers to this instance but does not have it"
+    if instance.kind == "SOURCE":
+        if instance.definition not in repository.sources:
+            return f"{instance_name}: source definition {instance.definition} is not in the export"
+    elif instance.kind == "TARGET":
+        if instance.definition not in repository.targets:
+            return f"{instance_name}: target definition {instance.definition} is not in the export"
+    elif instance.kind == "TRANSFORMATION":
+        # A reusable transformation is defined in the folder, which we do not read.
+        if instance.definition not in mapping.transformations:
+            return (
+                f"{instance_name}: transformation {instance.definition} is not defined "
+                "in the mapping (reusable transformations are not supported)"
+            )
+    else:
+        return f"{instance_name}: {instance.type} instances are not supported"
+    return None
+
+
+def readable_part(repository, mapping):
+    """The mapping without the instances we cannot look up, and without their connectors.
+
+    The warning checks run on this, so that they never meet a missing definition.
+    """
+    instances = {
+        name: instance
+        for name, instance in mapping.instances.items()
+        if not missing_reference(repository, mapping, name)
+    }
+    connectors = [
+        c for c in mapping.connectors if c.from_instance in instances and c.to_instance in instances
+    ]
+    return replace(mapping, instances=instances, connectors=connectors)
+
+
+def check_references(repository, mapping, target_name):
+    """Raise Unsupported if we cannot look up the target or anything that feeds it."""
+    to_visit, seen = [target_name], set()
+    while to_visit:
+        name = to_visit.pop(0)
+        if name in seen:
+            continue
+        seen.add(name)
+        problem = missing_reference(repository, mapping, name)
+        if problem:
+            raise Unsupported(problem)
+        to_visit += [c.from_instance for c in mapping.incoming(name)]
+        # A Source Qualifier also names the source instances it reads.
+        to_visit += mapping.instances[name].associated_sources
 
 
 def number_warnings(results):

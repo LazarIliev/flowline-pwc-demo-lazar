@@ -18,6 +18,8 @@
 
 The target is skipped, with the reason, when it needs any of these:
 
+- A reusable transformation (defined in the folder, not in the mapping) or a mapplet.
+- A source or target definition that is not in the export (a shortcut looks like this), or a reference to an instance that the mapping does not have.
 - A setting on a transformation that could change the output and is not translated, including any setting the converter does not know. A Source Qualifier is the exception: only its SQL override, Source Filter and User Defined Join are checked, and any of them skips the target.
 - A default value on an input port (it replaces NULLs or drops rows).
 - A stateful variable port other than the two shapes under [Variable ports](#variable-ports), or one where the row order is unknown.

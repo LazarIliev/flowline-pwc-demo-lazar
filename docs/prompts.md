@@ -58,3 +58,4 @@ The orchestrating agent wrote each subagent's prompt from these replies; those p
 | After milestone 5 | "shall I take some new actions in particular to the @output/conversion_report.md ?" |
 | Same | "yes, start milestone 6 with new agent" |
 | After milestone 6 | "yes, start milestone 7 with new agent" |
+| After milestone 7 (a reusable transformation crashed the converter) | "yes, fix the reusable transformation crash with new agent" |

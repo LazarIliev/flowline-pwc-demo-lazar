@@ -62,8 +62,8 @@ A log of real mistakes, added when they happen. Each entry says what the agent d
 - **How it was caught:** the milestone 7 agent compared the docs with the code while writing the README.
 - **Fix:** corrected the document. The code did not change.
 
-## 11. A reusable transformation crashes the converter (found in milestone 7, not fixed)
+## 11. A reusable transformation crashed the converter (found in milestone 7, fixed afterwards)
 
 - **What happened:** the parser only reads transformations defined inside a mapping. One defined at folder level (a reusable transformation) ends in a `KeyError` instead of a skipped target in the report, against ADR 0006. The sample XML has none, so no test or run showed it.
 - **How it was caught:** the milestone 7 agent, listing limitations for the README, moved a transformation out of its mapping in a copy of the XML and ran the converter.
-- **Fix:** none yet; the README lists it.
+- **Fix:** left open in milestone 7 and listed in the README; fixed afterwards by a separate agent, at the user's request. A failing test came first (`tests/test_missing_references.py`). The same crash turned out to happen for mapplets, missing source or target definitions and references to instances that do not exist. All of these now skip the affected targets with a reason (`check_references` in `pc2dbt/project.py`). Reusable transformations are reported, not converted: instances can override their settings, and there was no real export to check a translation against.

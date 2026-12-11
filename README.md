@@ -76,7 +76,7 @@ XML → intermediate representation (no SQL in it) → one translator per transf
 | `checks.py`, `report.py` | Warnings and the conversion report |
 | `project.py`, `cli.py` | Assemble and write the dbt project |
 
-Nothing about Jaffle Shop is in the converter. The unit tests use made-up mappings (a library, a parcel service, a help desk, a gym). End-to-end tests build the real sample, and compare the staging and core models row for row with the logic of `dbt-labs/jaffle-shop`; every difference is asserted together with its cause, and all of them come from the XML.
+Nothing about Jaffle Shop is in the converter. The unit tests use made-up mappings (a library, a parcel service, a help desk, a gym, a bakery). End-to-end tests build the real sample, and compare the staging and core models row for row with the logic of `dbt-labs/jaffle-shop`; every difference is asserted together with its cause, and all of them come from the XML.
 
 Decisions are recorded in [docs/adr/](docs/adr/), the translation rules in [docs/conversion-rules.md](docs/conversion-rules.md), and the terms in [GLOSSARY.md](GLOSSARY.md).
 
@@ -97,13 +97,16 @@ A target that needs one of these is skipped, with the reason in the report, alon
 
 - Transformation types not in the sample, such as Lookup, Update Strategy or Rank.
 - Source Qualifier SQL overrides, source filters and user-defined joins.
+- Reusable transformations (defined in the folder, not in the mapping), mapplets and shortcuts. None is in the sample.
 - Functions other than `IIF ISNULL UPPER LTRIM RTRIM TRUNC TO_DATE TO_CHAR DATE_DIFF SUM COUNT MIN MAX` (so no `DECODE`, no `||`).
 - Variable-port logic other than "previous row" and a restarting counter, or with no known row order.
 - Several smaller cases, listed in [conversion rules](docs/conversion-rules.md#reported-as-unsupported).
 
 Also not done: other SQL dialects, incremental loads, workflow and session settings, casts to target column types, and generating dbt tests or documentation.
 
-**One gap in "skip and report":** only transformations defined inside a mapping are read. A reusable transformation, defined at folder level, makes the converter crash with a `KeyError` instead of reporting it. The sample has none; I would fix this next. An export with more than one folder is rejected.
+An export with more than one folder is rejected as a whole.
+
+**One gap in "skip and report":** the port names in connectors are not checked. The sample's are fine, but in a damaged file a wrong name could crash the converter, be ignored, or end up in SQL that dbt rejects.
 
 ## Where the output is most likely wrong
 
@@ -154,7 +157,7 @@ I used Claude Code (VS Code extension, Claude Sonnet 5.5).
 
 1. **Design interview, no code.** The agent read the XML, then asked me one decision at a time, each with a recommendation. The answers became six [ADRs](docs/adr/), a [glossary](GLOSSARY.md) and the [conversion rules](docs/conversion-rules.md).
 2. **Plan.** [Eight milestones](docs/implementation-plan.md), each with a "done when" check, plus a list of what to cut first if time ran short.
-3. **One fresh agent per milestone** (and one for a fix), so each started from the written docs rather than from a long chat. The session I talked to wrote each agent's prompt.
+3. **One fresh agent per milestone** (and one for each of two fixes), so each started from the written docs rather than from a long chat. The session I talked to wrote each agent's prompt.
 4. **Verify, then approve.** The orchestrating session checked each result (tests, dbt build, and claims against the XML or data) and explained it to me before I approved the next.
 
 ## Prompts
