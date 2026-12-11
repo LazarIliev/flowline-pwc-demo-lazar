@@ -1,0 +1,6 @@
+flowline_demo_jaffleshop:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "../data/jaffle_shop.duckdb"

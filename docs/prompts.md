@@ -43,3 +43,9 @@ Don't write any code until I approve the plan.
 ## 3. Plan approval
 
 "yes, approve but I would like to spin up a separete agent to do the steps one by one."
+
+## 4. Implementation, one agent per milestone
+
+| Step | Reply |
+|---|---|
+| After milestone 0 | "yes, start milestone 1 with new agent" |

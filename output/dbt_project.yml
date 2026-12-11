@@ -1,0 +1,11 @@
+name: flowline_demo_jaffleshop
+version: "1.0.0"
+profile: flowline_demo_jaffleshop
+model-paths: ["models"]
+
+flags:
+  send_anonymous_usage_stats: false
+
+models:
+  flowline_demo_jaffleshop:
+    +materialized: table
