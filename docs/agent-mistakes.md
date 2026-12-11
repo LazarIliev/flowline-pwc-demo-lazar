@@ -43,3 +43,9 @@ A log of real mistakes, added when they happen. Each entry says what the agent d
 - **What happened:** where a joiner passes on the detail side's join key, the warning said to "take ORDER_ID from the master side". The master column has a different port name (`ORDER_ID1`) and a different column name in the SQL (`order_id`), so a reader could easily write `master.order_id1`.
 - **How it was caught:** applying the suggestion to the generated `orders` model: the agent's own first attempt used `master.order_id1` and DuckDB rejected it.
 - **Fix:** the warning now prints the exact line, such as `master.order_id as order_id`. Applied by hand, `orders` goes from 61465 to 61948 rows, which is the 483 missing orders.
+
+## 8. The expected results had the wrong unit for the `orders` mart (design, found in milestone 6)
+
+- **What happened:** the agent's list of expected observations in the implementation plan said that, because of the crossed connectors, everything downstream of staging is in cents. That is not true of the `orders` mart: it computes `SUBTOTAL_CENTS / 100`, and that column already holds dollars, so its amounts are 100 times smaller than dollars. Anyone verifying against the plan would have expected values 10,000 times too big.
+- **How it was caught:** looking at the built `orders` table before writing the comparison with the reference project: the largest order total was 1.05. The connectors and the expression were then checked in the XML itself, which showed the converter was right and the note was wrong.
+- **Fix:** corrected the plan, and the reference comparison asserts the factor exactly (`tests/test_reference.py`). The converter did not change.

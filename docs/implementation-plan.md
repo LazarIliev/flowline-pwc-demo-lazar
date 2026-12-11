@@ -59,7 +59,8 @@ Checked against the sample CSVs. These follow from a faithful conversion and are
 | Order counter never restarts per customer | Variable ports in the wrong order |
 | `unique_customers` is 0 | Same |
 | `orders` and `order_financials` are missing the 483 orders that have no items | The `JNR_ORDERS_ITEMS_AGG` joiner in both marts mappings has orders as Master, so they are dropped when unmatched |
-| In `stg_orders` and `stg_products`, the `*_cents` columns hold dollars and the others hold cents | The connectors into those targets are crossed. Everything downstream (such as `lifetime_spend` and `product_price`) is therefore in cents, while supply costs are in dollars |
+| In `stg_orders` and `stg_products`, the `*_cents` columns hold dollars and the others hold cents | The connectors into those targets are crossed. Downstream, `lifetime_spend` and `product_price` are therefore in cents, while supply costs are in dollars |
+| `subtotal`, `tax_paid` and `order_total` in the `orders` mart are 100 times smaller than dollars (the largest order total is 1.05) | Same crossed connectors: the mapping computes `SUBTOTAL_CENTS / 100`, but that column already holds dollars |
 | `customer_360` and `product_daily_performance` have values under the wrong column names | Crossed connectors into those targets too |
 | `is_perishable` is always 0 | The mapping tests for `'Y'` or `'1'`; the CSV holds `True`/`False` (load the column as text) |
 | All six stores get region `AMER`; the Router's APAC and EMEA groups are empty | Every tax rate in the sample is below 0.09 |

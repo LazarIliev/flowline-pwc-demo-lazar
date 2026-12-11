@@ -53,3 +53,5 @@ Don't write any code until I approve the plan.
 | After milestone 2 | "yes, start milestone 3, including that fix with new agent" (the fix: default database filename did not match the data script) |
 | After milestone 3 (columns wired into targets under each other's names were found) | "yes" to: start a new agent for milestone 4, and add a crossed-wiring warning to milestone 5 |
 | After milestone 4 | "yes, start milestone 5 with new agent" |
+| After milestone 5 | "shall I take some new actions in particular to the @output/conversion_report.md ?" |
+| Same | "yes, start milestone 6 with new agent" |

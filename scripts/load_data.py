@@ -41,16 +41,16 @@ def download(table):
     return path
 
 
-def main():
+def main(database=DATABASE):
     CSV_DIR.mkdir(parents=True, exist_ok=True)
-    with duckdb.connect(str(DATABASE)) as db:
+    with duckdb.connect(str(database)) as db:
         db.execute("create schema if not exists raw")
         for table in TABLES:
             rows = db.read_csv(str(download(table)), dtype=TYPE_OVERRIDES.get(table))
             db.execute(f"create or replace table raw.{table} as select * from rows")
             count = db.execute(f"select count(*) from raw.{table}").fetchone()[0]
             print(f"raw.{table}: {count} rows")
-    print(f"loaded into {DATABASE}")
+    print(f"loaded into {database}")
 
 
 if __name__ == "__main__":
