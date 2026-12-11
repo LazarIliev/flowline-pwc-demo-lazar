@@ -31,3 +31,15 @@ A log of real mistakes, added when they happen. Each entry says what the agent d
 - **What happened:** the agent gave the converter's `--database` option the default `data/warehouse.duckdb`, while the data script it had written earlier created `data/jaffle_shop.duckdb`. Without the flag, `dbt build` could not find the raw tables. It went unseen because the committed `output/` had been generated with the flag.
 - **How it was caught:** in review after milestone 2.
 - **Fix:** the data script now creates `data/warehouse.duckdb`, so the converter keeps a default with nothing specific to the sample in it. A test checks that the two stay the same.
+
+## 6. A warning could crash the whole conversion (milestone 5)
+
+- **What happened:** the code that words the variable-port warning printed the compared expressions with the SQL printer, which raises an error for anything it cannot translate, and nothing caught it there. So a mapping comparing against an undefined `$$` variable would have stopped the converter instead of reporting one unsupported target. The same code also suggested the invalid SQL `partition by  order by ...` when the compared value was a constant. Neither shape is in the sample XML, so the real run and the first tests passed.
+- **How it was caught:** the agent re-read the new code looking for inputs it had not tested, then reproduced both with a throwaway script.
+- **Fix:** the message falls back to "(an expression)", no SQL is suggested when there is no column to group by, and a test covers both.
+
+## 7. The join mitigation did not say which column to use (milestone 5)
+
+- **What happened:** where a joiner passes on the detail side's join key, the warning said to "take ORDER_ID from the master side". The master column has a different port name (`ORDER_ID1`) and a different column name in the SQL (`order_id`), so a reader could easily write `master.order_id1`.
+- **How it was caught:** applying the suggestion to the generated `orders` model: the agent's own first attempt used `master.order_id1` and DuckDB rejected it.
+- **Fix:** the warning now prints the exact line, such as `master.order_id as order_id`. Applied by hand, `orders` goes from 61465 to 61948 rows, which is the 483 missing orders.

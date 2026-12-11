@@ -120,6 +120,7 @@ def test_cli_writes_project_and_fails_when_something_is_skipped(tmp_path, capsys
     assert "SKIPPED    m_LOAD_CATALOGUE: top_books" in capsys.readouterr().out
     out = tmp_path / "out"
     assert sorted(str(p.relative_to(out)) for p in out.rglob("*") if p.is_file()) == [
+        "conversion_report.md",
         "dbt_project.yml",
         "models/m_load_catalogue/catalogue.sql",
         "models/m_publish/title_list.sql",

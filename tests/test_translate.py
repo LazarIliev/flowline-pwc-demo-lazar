@@ -84,8 +84,8 @@ def test_expression_inlines_variables_and_renames_through_connectors(repository)
 
 def test_variable_that_reads_itself_is_stateful(repository):
     assert reason_for(repository, "numbered") == (
-        "EXP_NUMBER: stateful variable port: v_SEQ reads v_SEQ, "
-        "which still holds the previous row's value"
+        "EXP_NUMBER: stateful variable port: v_SEQ reads itself, "
+        "and is not a counter of the form IIF(condition, v_SEQ + 1, 1)"
     )
 
 

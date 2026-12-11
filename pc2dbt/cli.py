@@ -4,10 +4,14 @@ import argparse
 
 from pc2dbt.parse import parse_file
 from pc2dbt.project import convert, write_project
+from pc2dbt.report import outcome
 
 
 def main(argv=None):
-    """Run the converter. Returns 1 if any target was skipped, otherwise 0."""
+    """Run the converter. Returns 1 if any target was skipped, otherwise 0.
+
+    Warnings alone do not make the run fail (ADR 0006).
+    """
     parser = argparse.ArgumentParser(
         prog="pc2dbt", description="Convert a PowerCenter XML export into a dbt project."
     )
@@ -22,11 +26,13 @@ def main(argv=None):
 
     repository = parse_file(args.xml_file)
     models, skipped = convert(repository)
-    write_project(repository, models, args.output, args.database)
+    write_project(repository, models, skipped, args.output, args.database)
 
     print(f"Converted {len(models)} of {len(models) + len(skipped)} targets into {args.output}")
     for model in models:
-        print(f"  converted  {model.mapping}: {model.name}")
+        note = " (with warnings)" if outcome(model) != "converted" else ""
+        print(f"  converted  {model.mapping}: {model.name}{note}")
     for item in skipped:
         print(f"  SKIPPED    {item.mapping}: {item.target.lower()} ({item.reason})")
+    print(f"See {args.output.rstrip('/')}/conversion_report.md")
     return 1 if skipped else 0

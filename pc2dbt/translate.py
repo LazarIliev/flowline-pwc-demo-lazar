@@ -1,15 +1,16 @@
 """Translate one PowerCenter instance into SQL.
 
-Each transformation instance becomes one CTE (ADR 0002); a Router becomes one
-per output group. A CTE's columns are named after the transformation's ports, so
+Each transformation instance becomes one CTE (ADR 0002). A Router becomes one
+per output group, and an Expression with stateful variable ports needs helper
+CTEs before its own. A CTE's columns are named after the transformation's ports, so
 the next step can select them by following the connectors.
 """
 
 import re
 from contextlib import contextmanager
 
-from pc2dbt.expressions import Node, Unsupported, parse, substitute, to_sql
-from pc2dbt.variables import inline_variables
+from pc2dbt.expressions import KINDS, Node, Unsupported, parse, substitute, to_sql
+from pc2dbt.variables import analyse_variables
 
 # Words DuckDB will not accept as a bare column or table name.
 # From: select keyword_name from duckdb_keywords() where keyword_category = 'reserved'
@@ -94,6 +95,13 @@ JOIN_KEYWORDS = {
 }
 
 AGGREGATE_FUNCTIONS = {"SUM", "COUNT", "MIN", "MAX"}
+
+# A column added to number the rows in sort order, for stateful variable ports.
+ROW_NUMBER = "pc_row_number"
+
+# What a variable port holds before the first row, by kind of datatype. From the
+# PowerCenter Transformation Guide, "Variable Initialization": it is never NULL.
+INITIAL_VALUES = {"number": "0", "string": "''", "date": "timestamp '0001-01-01'"}
 
 
 def sql_name(name):
@@ -275,22 +283,94 @@ def source_qualifier(mapping, instance, relation_for):
 
 
 def expression(mapping, instance, relation_for):
-    """An Expression computes new columns, one row in, one row out."""
+    """An Expression computes new columns, one row in, one row out.
+
+    With stateful variable ports it returns several CTEs, as {name: SQL}.
+    """
     transformation, _ = read_transformation(mapping, instance, EXPRESSION_SETTINGS)
     upstream, feeds = single_input(mapping, instance)
     with reported_at(instance.name):
-        variables = inline_variables(transformation.ports)
+        variables = analyse_variables(transformation.ports)
+
+    earlier_ctes = {}
+    if variables.previous_row or variables.counters:
+        earlier_ctes, upstream, new_columns = stateful_ctes(
+            mapping, instance, variables, upstream, feeds
+        )
+        feeds = {**feeds, **new_columns}
 
     columns = []
     for port in used_ports(mapping, instance):
         with reported_at(f"{instance.name}.{port.name}"):
             # Replace each variable name with the variable's formula.
-            tree = substitute(port_tree(port), variables)
+            tree = substitute(port_tree(port), variables.formulas)
             if has_aggregate(tree):
                 raise Unsupported("aggregate function in an Expression transformation")
             sql = expression_sql(mapping, transformation, tree, feeds)
         columns.append(column(sql, port.name))
-    return select(columns, upstream)
+
+    final = select(columns, upstream)
+    if earlier_ctes:
+        return {**earlier_ctes, sql_name(instance.name): final}
+    return final
+
+
+def stateful_ctes(mapping, instance, variables, upstream, feeds):
+    """The CTEs that must come before an Expression with stateful variable ports.
+
+    1. __ordered: number the rows in the order the Sorter gives them.
+    2. __previous_row: fetch values from the row before, with lag().
+    3. __restarts: for each counter, number the runs between restarts. The
+       condition being false or NULL starts a new run, and the counter is then
+       the row's position within its run.
+
+    Steps 2 and 3 only appear if needed. They are separate because SQL cannot
+    put one window function inside another.
+
+    Returns (CTEs, name of the last one, {new column name: SQL to read it}).
+    """
+    transformation = mapping.transformations[instance.definition]
+    with reported_at(instance.name):
+        order = order_by(mapping, instance)
+
+    ordered = sql_name(f"{instance.name}__ordered")
+    numbering = f"row_number() over (order by {order}) as {ROW_NUMBER}"
+    ctes = {ordered: select(["*", numbering], upstream)}
+    last = ordered
+    new_columns = {}
+
+    if variables.previous_row:
+        columns = ["*"]
+        for name, (tree, datatype) in variables.previous_row.items():
+            kind = KINDS.get(datatype)
+            if kind not in INITIAL_VALUES:
+                raise Unsupported(f"{instance.name}: variable port of type {datatype}")
+            with reported_at(instance.name):
+                value = expression_sql(mapping, transformation, tree, feeds)
+            # The third argument of lag() is used on the first row only.
+            lag = f"lag({value}, 1, {INITIAL_VALUES[kind]}) over (order by {ROW_NUMBER})"
+            columns.append(column(lag, name))
+            new_columns[name] = sql_name(name)
+        previous = sql_name(f"{instance.name}__previous_row")
+        ctes[previous] = select(columns, last)
+        last = previous
+
+    if variables.counters:
+        columns = ["*"]
+        for name, tree in variables.counters.items():
+            with reported_at(instance.name):
+                condition = expression_sql(mapping, transformation, tree, {**feeds, **new_columns})
+            run = sql_name(name.removesuffix("__COUNT") + "__RUN")
+            restarts = f"sum(case when {condition} then 0 else 1 end) over (order by {ROW_NUMBER})"
+            columns.append(f"{restarts} as {run}")
+            # A counter starts at 0, so the first row gets 1 whether or not the
+            # condition holds: the same as its position in the first run.
+            new_columns[name] = f"row_number() over (partition by {run} order by {ROW_NUMBER})"
+        restarts_cte = sql_name(f"{instance.name}__restarts")
+        ctes[restarts_cte] = select(columns, last)
+        last = restarts_cte
+
+    return ctes, last, new_columns
 
 
 def filter_rows(mapping, instance, relation_for):
@@ -341,6 +421,97 @@ def sort_keys(transformation):
     Steps that depend on row order will use these keys instead.
     """
     return [(p.name, p.sort_direction) for p in transformation.ports if p.is_sort_key]
+
+
+def copied_to(transformation, input_port):
+    """The output ports that hand an input port's value on unchanged."""
+    if transformation.template == "Union Transformation":
+        return [o for i, o in transformation.field_dependencies if i == input_port]
+    if transformation.type == "Router":
+        return [p.name for p in transformation.ports if p.ref_field == input_port]
+    outputs = []
+    for port in transformation.ports:
+        if "OUTPUT" not in port.port_type:
+            continue
+        # An input/output port repeats itself; an output port may just name an input.
+        copies = port.name if "INPUT" in port.port_type else port.expression
+        if copies.strip().upper() == input_port.upper():
+            outputs.append(port.name)
+    return outputs
+
+
+def row_order(mapping, instance):
+    """The order in which rows arrive at an instance, set by a Sorter upstream.
+
+    Follows the connectors back to the Sorter. Expressions, Filters and Routers
+    keep the order, though they may rename the columns. Anything else (a Union,
+    Joiner, Aggregator or the source itself) leaves no order we can rely on.
+
+    Returns (Sorter instance, keys), where each key is (column of the CTE that
+    `instance` reads, ASCENDING or DESCENDING, datatype).
+    """
+    incoming = mapping.incoming(instance.name)
+    names = {c.from_instance for c in incoming}
+    if len(names) != 1:
+        raise Unsupported(f"no known row order: {instance.name} has {len(names)} inputs")
+    feeder = mapping.instances[names.pop()]
+
+    if feeder.type == "Sorter":
+        transformation = mapping.transformations[feeder.definition]
+        datatypes = {p.name: p.datatype for p in transformation.ports}
+        keys = [(name, way, datatypes[name]) for name, way in sort_keys(transformation)]
+        if not keys:
+            raise Unsupported(f"no known row order: {feeder.name} has no sort keys")
+        return feeder, keys
+
+    if feeder.type not in ("Expression", "Filter", "Router"):
+        raise Unsupported(
+            f"no known row order: rows come from {feeder.name} ({feeder.type}), "
+            "not from a Sorter"
+        )
+    sorter_instance, keys = row_order(mapping, feeder)
+    transformation = mapping.transformations[feeder.definition]
+    # The ports of the feeder that we are connected to, and that its CTE therefore has.
+    # For a Router these all belong to one group.
+    available = {p.name: p for p in used_ports(mapping, feeder)}
+    group = available[incoming[0].from_port].group
+
+    renamed = []
+    for name, way, datatype in keys:
+        inputs = [c.to_port for c in mapping.incoming(feeder.name) if c.from_port == name]
+        outputs = [
+            output
+            for input_port in inputs
+            for output in copied_to(transformation, input_port)
+            if output in available and available[output].group == group
+        ]
+        if not outputs:
+            raise Unsupported(
+                f"no known row order: sort key {name} of {sorter_instance.name} "
+                f"is not passed on by {feeder.name}"
+            )
+        renamed.append((outputs[0], way, datatype))
+    return sorter_instance, renamed
+
+
+def order_by(mapping, instance):
+    """The `order by` list that puts the rows in the order they reach an instance."""
+    sorter_instance, keys = row_order(mapping, instance)
+    transformation = mapping.transformations[sorter_instance.definition]
+    settings = {**transformation.attributes, **sorter_instance.attributes}
+    ignore_case = settings.get("Case Sensitive") == "NO"
+    nulls_are_low = settings.get("Null Treated Low") == "YES"
+
+    parts = []
+    for name, way, datatype in keys:
+        value = sql_name(name)
+        if ignore_case and KINDS.get(datatype) == "string":
+            value = f"upper({value})"
+        ascending = way != "DESCENDING"
+        # Low values come first when ascending and last when descending.
+        nulls = "first" if nulls_are_low == ascending else "last"
+        parts.append(f"{value} {'asc' if ascending else 'desc'} nulls {nulls}")
+    return ", ".join(parts)
 
 
 def sorter(mapping, instance, relation_for):
@@ -514,7 +685,8 @@ def target(mapping, instance, definition):
 
 
 # Transformation type -> function(mapping, instance, relation_for) returning the CTE's
-# SQL. A Router returns several CTEs, as {name: SQL}.
+# SQL. A Router, and an Expression with stateful variables, return several CTEs
+# as {name: SQL}.
 TRANSLATORS = {
     "Source Qualifier": source_qualifier,
     "Expression": expression,

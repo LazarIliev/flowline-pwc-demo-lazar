@@ -1,15 +1,16 @@
 """Turn a parsed repository into a dbt project on disk.
 
 One model per target. A model is the chain of CTEs leading to that target,
-followed by the target's own select.
+followed by the target's own select. Next to the project goes the conversion
+report.
 """
 
 import textwrap
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from pc2dbt import translate
+from pc2dbt import checks, report, translate
 from pc2dbt.translate import Unsupported, sql_name
 
 # First line of every generated model. Also how we recognise old ones to delete.
@@ -26,6 +27,8 @@ class Model:
     sql: str
     sources: set[tuple[str, str]]  # (schema, table) pairs read through source()
     refs: set[str]  # names of the models read through ref()
+    warnings: list = field(default_factory=list)  # about its own steps
+    inherited: list = field(default_factory=list)  # (model name, warning) from models it reads
 
 
 @dataclass
@@ -35,6 +38,7 @@ class Skipped:
     mapping: str
     target: str
     reason: str
+    warnings: list = field(default_factory=list)
 
 
 def convert(repository):
@@ -48,15 +52,55 @@ def convert(repository):
     # How many times each table is written. Any table in here is read with ref().
     writes = Counter(instance.definition.lower() for _, instance in targets)
 
+    warnings = {m.name: checks.find_warnings(repository, m) for m in repository.mappings}
+
     models, skipped = [], []
     for mapping, instance in targets:
+        # A warning applies to a target if the flagged step is upstream of it.
+        steps = {s.name for s in upstream_instances(mapping, instance.name)} | {instance.name}
+        own_warnings = [w for w in warnings[mapping.name] if w.step in steps]
         try:
             if writes[instance.definition.lower()] > 1:
                 raise Unsupported(f"table {instance.definition} is written by more than one target")
-            models.append(build_model(repository, mapping, instance, set(writes)))
+            model = build_model(repository, mapping, instance, set(writes))
+            model.warnings = own_warnings
+            models.append(model)
         except Unsupported as problem:
-            skipped.append(Skipped(mapping.name, instance.definition, str(problem)))
-    return skip_dependents(models, skipped)
+            reason = str(problem)
+            skipped.append(Skipped(mapping.name, instance.definition, reason, own_warnings))
+    models, skipped = skip_dependents(models, skipped)
+    number_warnings(models + skipped)
+    add_inherited_warnings(models)
+    for model in models:
+        # The comment goes after the first line, which must stay the header.
+        header, rest = model.sql.split("\n", 1)
+        model.sql = f"{header}\n{report.sql_comment(model)}{rest}"
+    return models, skipped
+
+
+def number_warnings(results):
+    """Give each warning an id (W1, W2, ...), and list each result's warnings in that order."""
+    count = 0
+    for result in results:
+        for warning in result.warnings:
+            if not warning.id:
+                count += 1
+                warning.id = f"W{count}"
+        result.warnings.sort(key=lambda w: int(w.id[1:]))
+
+
+def add_inherited_warnings(models):
+    """A model that reads another through ref() is affected by that one's warnings too."""
+    by_name = {m.name: m for m in models}
+    for model in models:
+        to_visit, seen = sorted(model.refs), set()
+        while to_visit:
+            name = to_visit.pop(0)
+            if name in seen:
+                continue
+            seen.add(name)
+            model.inherited += [(name, w) for w in by_name[name].warnings]
+            to_visit += sorted(by_name[name].refs)
 
 
 def skip_dependents(models, skipped):
@@ -74,7 +118,7 @@ def skip_dependents(models, skipped):
             if needed:
                 models.remove(model)
                 reason = f"upstream {needed[0]} was skipped"
-                skipped.append(Skipped(model.mapping, model.target, reason))
+                skipped.append(Skipped(model.mapping, model.target, reason, model.warnings))
                 missing.add(model.name)
                 found_one = True
     return models, skipped
@@ -131,7 +175,7 @@ def build_model(repository, mapping, target_instance, written_tables):
     bodies = {}  # CTE name -> SQL, in the order they will be written
     for step in steps:
         result = translate.TRANSLATORS[types[step.name]](mapping, step, relation_for)
-        # A Router returns several named CTEs; every other step returns just one.
+        # Some steps return several named CTEs; the others return just one.
         parts = result if isinstance(result, dict) else {sql_name(step.name): result}
         for name, body in parts.items():
             if name in bodies:
@@ -147,12 +191,17 @@ def build_model(repository, mapping, target_instance, written_tables):
     return Model(mapping.name, definition.name, model_name, sql, sources, refs)
 
 
-def write_project(repository, models, output_dir, database):
-    """Write the dbt project. `database` is the path of the DuckDB file to build into."""
+def write_project(repository, models, skipped, output_dir, database):
+    """Write the dbt project and the conversion report.
+
+    `database` is the path of the DuckDB file to build into.
+    """
     output_dir = Path(output_dir)
     models_dir = output_dir / "models"
     models_dir.mkdir(parents=True, exist_ok=True)
     _delete_generated_models(models_dir)
+
+    (output_dir / "conversion_report.md").write_text(report.conversion_report(models, skipped))
 
     for model in models:
         folder = models_dir / model.mapping.lower()

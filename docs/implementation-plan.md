@@ -10,7 +10,9 @@ pc2dbt/
   expressions.py  PowerCenter expression -> tree -> DuckDB SQL (all function mapping)
   translate.py    one function per transformation type -> one CTE
   variables.py    variable-port rules (ADR 0005)
-  project.py      assemble models, sources.yml, dbt project, conversion report
+  checks.py       conversion warnings
+  report.py       conversion report and the warning comments in models
+  project.py      assemble models, sources.yml, dbt project
   cli.py          python -m pc2dbt <file.xml> -o output/
 tests/
   fixtures/       small hand-written mappings unrelated to Jaffle Shop
@@ -58,10 +60,10 @@ Checked against the sample CSVs. These follow from a faithful conversion and are
 | `unique_customers` is 0 | Same |
 | `orders` and `order_financials` are missing the 483 orders that have no items | The `JNR_ORDERS_ITEMS_AGG` joiner in both marts mappings has orders as Master, so they are dropped when unmatched |
 | In `stg_orders` and `stg_products`, the `*_cents` columns hold dollars and the others hold cents | The connectors into those targets are crossed. Everything downstream (such as `lifetime_spend` and `product_price`) is therefore in cents, while supply costs are in dollars |
-| `customer_360` and `product_daily_performance` have values under the wrong column names (`customer_360` is not yet built) | Crossed connectors into those targets too |
+| `customer_360` and `product_daily_performance` have values under the wrong column names | Crossed connectors into those targets too |
 | `is_perishable` is always 0 | The mapping tests for `'Y'` or `'1'`; the CSV holds `True`/`False` (load the column as text) |
 | All six stores get region `AMER`; the Router's APAC and EMEA groups are empty | Every tax rate in the sample is below 0.09 |
-| Every order lands in the high-value band and the standard band is empty (not yet built) | `ORDER_TOTAL` is in cents (see crossed connectors) but the Router splits at 50; the smallest total is 416 |
+| Every order lands in the high-value band and the standard band is empty | `ORDER_TOTAL` is in cents (see crossed connectors) but the Router splits at 50; the smallest total is 416 |
 | Customers without orders would be dropped, but the sample has none | `JNR_CUSTOMERS_ORDERS` join direction; test with a made-up fixture |
 
 ## Mitigation after conversion
@@ -89,7 +91,9 @@ Re-running the converter overwrites hand edits. Before cut-over, fix the mapping
 - A `$$` variable is a dbt variable: values from PowerCenter parameter files are not read, only the mapping's default (override with `--vars`).
 - Number precision and rounding, since there are no casts to target types or to port types (including variable ports).
 - A port's default value for a failed calculation (for example 0 instead of rejecting the row) is not applied.
-- Ties in sort keys make window results non-deterministic.
+- Ties in sort keys make window results non-deterministic. A Sorter that ignores letter case ties values that differ only in case.
+- String sort order is DuckDB's binary order; PowerCenter's depends on the session's sort order setting.
+- Warnings are heuristics: they miss intent they cannot see (a join with no NULL handling, a swap between columns whose names differ only by a number).
 - Transformation types and options absent from this XML are untested against real exports.
 
 ## Submission checklist (from the assignment)
