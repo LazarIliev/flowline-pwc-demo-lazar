@@ -4,7 +4,6 @@ One model per target. A model is the chain of CTEs leading to that target,
 followed by the target's own select.
 """
 
-import os
 import textwrap
 from collections import Counter
 from dataclasses import dataclass
@@ -22,9 +21,11 @@ class Model:
     """A target we could convert."""
 
     mapping: str
-    name: str
+    target: str  # the table name as the XML has it
+    name: str  # the dbt model name
     sql: str
     sources: set[tuple[str, str]]  # (schema, table) pairs read through source()
+    refs: set[str]  # names of the models read through ref()
 
 
 @dataclass
@@ -55,6 +56,27 @@ def convert(repository):
             models.append(build_model(repository, mapping, instance, set(writes)))
         except Unsupported as problem:
             skipped.append(Skipped(mapping.name, instance.definition, str(problem)))
+    return skip_dependents(models, skipped)
+
+
+def skip_dependents(models, skipped):
+    """Also skip every model that needs a skipped one, directly or through other models.
+
+    dbt checks every ref() before it runs anything, so a single ref() to a model
+    that was not written would stop the whole project.
+    """
+    missing = {item.target.lower() for item in skipped}
+    found_one = True
+    while found_one:  # a newly skipped model may be needed by one we already passed
+        found_one = False
+        for model in list(models):  # loop over a copy, because we remove from the list
+            needed = sorted(model.refs & missing)
+            if needed:
+                models.remove(model)
+                reason = f"upstream {needed[0]} was skipped"
+                skipped.append(Skipped(model.mapping, model.target, reason))
+                missing.add(model.name)
+                found_one = True
     return models, skipped
 
 
@@ -90,6 +112,7 @@ def build_model(repository, mapping, target_instance, written_tables):
 
     model_name = target_instance.definition.lower()
     sources = set()
+    refs = set()
 
     def relation_for(source_name):
         """Choose between ref() and source() for a table the mapping reads."""
@@ -98,6 +121,7 @@ def build_model(repository, mapping, target_instance, written_tables):
         if table == model_name:
             raise Unsupported(f"reads and writes the same table {source.name}")
         if table in written_tables:
+            refs.add(table)
             return f"{{{{ ref('{table}') }}}}"
         schema = (source.owner or source.database).lower()
         sources.add((schema, table))
@@ -113,7 +137,7 @@ def build_model(repository, mapping, target_instance, written_tables):
 
     header = f"{HEADER} from mapping {mapping.name}, target {definition.name}."
     sql = f"{header}\n\nwith " + ",\n\n".join(ctes) + f"\n\n{final_select}\n"
-    return Model(mapping.name, model_name, sql, sources)
+    return Model(mapping.name, definition.name, model_name, sql, sources, refs)
 
 
 def write_project(repository, models, output_dir, database):
@@ -138,8 +162,9 @@ def write_project(repository, models, output_dir, database):
     project_name = repository.folder.lower()
     (output_dir / "dbt_project.yml").write_text(_dbt_project_yml(project_name))
 
-    # dbt reads this path relative to the project directory.
-    database_path = os.path.relpath(database, output_dir)
+    # dbt reads a relative path from the folder you run it in, not from the project
+    # folder, so we write it as given: run dbt from where you ran the converter.
+    database_path = Path(database).as_posix()
     (output_dir / "profiles.yml").write_text(_profiles_yml(project_name, database_path))
 
 

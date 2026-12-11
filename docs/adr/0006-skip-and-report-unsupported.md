@@ -9,4 +9,6 @@ When a target depends on something the converter cannot translate, it writes no 
 
 ## Consequences
 
-- A model that `ref()`s a skipped model fails in dbt with "model not found". This is intended.
+- A target that reads a skipped target is skipped too, and so is anything that reads that one, even in another mapping. Its reason names the table it was waiting for, for example `upstream stg_supplies was skipped`.
+- This is needed because dbt checks every `ref()` before it runs anything: one `ref()` to a model that was not written stops the whole project, even with `--select`.
+- So one unsupported transformation early in the pipeline can remove many models from the output.

@@ -7,7 +7,8 @@ from pc2dbt.cli import main
 from pc2dbt.parse import parse_file
 from pc2dbt.project import convert
 
-FIXTURE = Path(__file__).resolve().parent / "fixtures" / "library.xml"
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+FIXTURE = FIXTURES / "library.xml"
 
 
 @pytest.fixture
@@ -66,6 +67,31 @@ def test_target_behind_unsupported_transformation_is_skipped(repository):
     ]
 
 
+def test_target_reading_a_skipped_target_is_skipped_too(repository):
+    # Make CATALOGUE unconvertible. TITLE_LIST, in another mapping, reads it.
+    attributes = repository.mappings[0].transformations["SQ_BOOKS"].attributes
+    attributes["Source Filter"] = "BOOKS.SHELF = 'A'"
+
+    models, skipped = convert(repository)
+
+    assert models == []
+    assert ("TITLE_LIST", "upstream catalogue was skipped") in [
+        (s.target, s.reason) for s in skipped
+    ]
+
+
+def test_skipping_follows_the_whole_chain_whatever_the_mapping_order():
+    # REPORT reads SUMMARY reads CLEAN, and the XML lists them in that order.
+    models, skipped = convert(parse_file(FIXTURES / "skip_chain.xml"))
+
+    assert [m.name for m in models] == ["copy"]
+    assert {s.target: s.reason for s in skipped} == {
+        "CLEAN": "unsupported transformation type: Rank",
+        "SUMMARY": "upstream clean was skipped",
+        "REPORT": "upstream summary was skipped",
+    }
+
+
 def test_select_distinct(repository):
     attributes = repository.mappings[0].transformations["SQ_BOOKS"].attributes
     attributes["Select Distinct"] = "YES"
@@ -85,9 +111,9 @@ def test_source_filter_is_reported_not_ignored(repository):
 
 
 def test_cli_writes_project_and_fails_when_something_is_skipped(tmp_path, capsys):
-    database = tmp_path / "data" / "library.duckdb"
+    database = "data/library.duckdb"
 
-    exit_code = main([str(FIXTURE), "-o", str(tmp_path / "out"), "--database", str(database)])
+    exit_code = main([str(FIXTURE), "-o", str(tmp_path / "out"), "--database", database])
 
     assert exit_code == 1
     assert "SKIPPED    m_LOAD_CATALOGUE: top_books" in capsys.readouterr().out
@@ -101,7 +127,7 @@ def test_cli_writes_project_and_fails_when_something_is_skipped(tmp_path, capsys
     ]
     assert "- name: books" in (out / "models" / "sources.yml").read_text()
     assert "send_anonymous_usage_stats: false" in (out / "dbt_project.yml").read_text()
-    assert 'path: "../data/library.duckdb"' in (out / "profiles.yml").read_text()
+    assert 'path: "data/library.duckdb"' in (out / "profiles.yml").read_text()
 
 
 def test_rerun_removes_old_models_but_not_hand_written_ones(tmp_path):

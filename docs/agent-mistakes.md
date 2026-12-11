@@ -12,4 +12,10 @@ A log of real mistakes, added when they happen. Each entry says what the agent d
 
 - **What happened:** ADR 0006, written by the agent during design, says a model that `ref()`s a skipped model "fails in dbt", and the milestone plan assumed the other models could still be built with `--select`. In fact dbt resolves every `ref()` while parsing the project, so even `dbt build --select stg_customers` stops with `depends on a node named 'stg_supplies' which was not found`.
 - **How it was caught:** running that command against the generated project.
-- **Fix:** not changed yet, because it is a design decision. `stg_customers` was verified in a copy of the project without `products.sql` and `supplies.sql`. The problem goes away once every referenced model converts; the lasting fix would be to also skip targets that read a skipped target.
+- **Fix:** at first left unchanged, because it was a design decision; `stg_customers` was verified in a copy of the project without `products.sql` and `supplies.sql`. After the user approved it, the converter now also skips every target that reads a skipped target, directly or through other targets (`skip_dependents` in `pc2dbt/project.py`), and ADR 0006 was corrected.
+
+## 3. The generated project only ran from inside its own folder (milestone 1)
+
+- **What happened:** the agent wrote the DuckDB path into `profiles.yml` relative to the project folder, with a code comment saying dbt reads it that way. dbt actually reads it relative to the folder the command is run in, so `dbt build --project-dir output --profiles-dir output` from the repository root could not open the database.
+- **How it was caught:** running that command while verifying the fix for entry 2.
+- **Fix:** the path is now written as given to `--database`, so dbt is run from the same folder as the converter.
