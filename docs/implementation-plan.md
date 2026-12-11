@@ -78,7 +78,11 @@ Re-running the converter overwrites hand edits. Before cut-over, fix the mapping
 ## Likely sources of wrong output (draft for the README)
 
 - Oracle treats `''` as NULL; DuckDB does not.
-- Date functions and format strings.
+- Date functions and format strings. Two-digit years: DuckDB reads `YY` 69-99 as 19xx, PowerCenter's `TO_DATE` puts them in the current century (the sample data is unaffected).
+- A string `TO_DATE` cannot read: PowerCenter rejects that row, DuckDB fails the whole model.
+- Division by zero: PowerCenter rejects the row, DuckDB returns infinity for `/` and fails for `%`.
+- PowerCenter's true and false are the numbers 1 and 0. DuckDB has a boolean type, so arithmetic on a comparison (`(A > 1) + 1`) fails when the model runs.
+- A `$$` variable is a dbt variable: values from PowerCenter parameter files are not read, only the mapping's default (override with `--vars`).
 - Number precision and rounding, since there are no casts to target types.
 - Ties in sort keys make window results non-deterministic.
 - Transformation types and options absent from this XML are untested against real exports.

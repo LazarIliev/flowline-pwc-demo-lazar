@@ -7,6 +7,8 @@ following the connectors.
 
 import re
 
+from pc2dbt.expressions import Unsupported
+
 # Words DuckDB will not accept as a bare column or table name.
 # From: select keyword_name from duckdb_keywords() where keyword_category = 'reserved'
 RESERVED_WORDS = set(
@@ -21,10 +23,6 @@ RESERVED_WORDS = set(
 
 # Source Qualifier settings that change which rows come out and that we do not translate.
 UNSUPPORTED_QUALIFIER_SETTINGS = ["Sql Query", "User Defined Join", "Source Filter"]
-
-
-class Unsupported(Exception):
-    """Something we cannot convert faithfully. The message says what."""
 
 
 def sql_name(name):
