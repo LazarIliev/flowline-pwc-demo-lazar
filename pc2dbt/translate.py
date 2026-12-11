@@ -1,8 +1,8 @@
 """Translate one PowerCenter instance into SQL.
 
-Each transformation instance becomes one CTE (ADR 0002). A CTE's columns are
-named after the transformation's ports, so the next step can select them by
-following the connectors.
+Each transformation instance becomes one CTE (ADR 0002); a Router becomes one
+per output group. A CTE's columns are named after the transformation's ports, so
+the next step can select them by following the connectors.
 """
 
 import re
@@ -61,6 +61,27 @@ JOINER_SETTINGS = {
     "Null ordering in master": ANY,
     "Null ordering in detail": ANY,
     "Transformation Scope": ["All Input"],
+}
+
+ROUTER_SETTINGS = {}  # a Router's group conditions are on the groups, not settings
+UNION_SETTINGS = {
+    # These say which code runs the Union and how it may be parallelised.
+    "Language": ANY,
+    "Module Identifier": ANY,
+    "Class Name": ANY,
+    "Function Identifier": ANY,
+    "Runtime Location": ANY,
+    "Is Partitionable": ANY,
+    "Inputs Must Block": ANY,
+    "Is Active": ANY,
+    "Output Is Repeatable": ANY,
+    "Output Is Deterministic": ANY,
+    "Requires Single Thread Per Partition": ANY,
+    "Preserves Data Set Boundary": ANY,
+    # These describe behaviour; we only know what a plain Union does.
+    "Update Strategy Transformation": ["NO"],
+    "Generate Transaction": ["NO"],
+    "Transformation Scope": ["Row"],
 }
 
 # The Joiner's join type, written as: detail <keyword> master.
@@ -137,6 +158,22 @@ def read_transformation(mapping, instance, allowed_settings):
     return transformation, settings
 
 
+def type_name(mapping, instance):
+    """The transformation type, plus which kind it is for a Custom Transformation."""
+    template = mapping.transformations[instance.definition].template
+    return f"{instance.type} ({template})" if template else instance.type
+
+
+def cte_name(mapping, instance_name, port_name):
+    """The CTE that holds an instance's port. A Router has one CTE per output group."""
+    instance = mapping.instances[instance_name]
+    if instance.type != "Router":
+        return sql_name(instance_name)
+    ports = mapping.transformations[instance.definition].ports
+    group = next(p.group for p in ports if p.name == port_name)
+    return sql_name(f"{instance_name}__{group}")
+
+
 def single_input(mapping, instance):
     """For a transformation with one input.
 
@@ -144,11 +181,11 @@ def single_input(mapping, instance):
     The connectors are what rename a column between two transformations.
     """
     incoming = mapping.incoming(instance.name)
-    upstream = {c.from_instance for c in incoming}
+    upstream = {cte_name(mapping, c.from_instance, c.from_port) for c in incoming}
     if len(upstream) != 1:
         raise Unsupported(f"{instance.name}: fed by {len(upstream)} instances, expected 1")
     feeds = {c.to_port: sql_name(c.from_port) for c in incoming}
-    return sql_name(upstream.pop()), feeds
+    return upstream.pop(), feeds
 
 
 def used_ports(mapping, instance):
@@ -344,7 +381,7 @@ def joiner(mapping, instance, relation_for):
     feeds = {}
     for connector in mapping.incoming(instance.name):
         side = side_of[connector.to_port.upper()]
-        upstream[side].add(connector.from_instance)
+        upstream[side].add(cte_name(mapping, connector.from_instance, connector.from_port))
         feeds[connector.to_port] = f"{side}.{sql_name(connector.from_port)}"
     for side, names in upstream.items():
         if len(names) != 1:
@@ -356,8 +393,8 @@ def joiner(mapping, instance, relation_for):
         condition = expression_sql(mapping, transformation, tree, feeds)
 
     columns = [passed_through(instance, p, feeds) for p in used_ports(mapping, instance)]
-    detail = sql_name(upstream["detail"].pop())
-    master = sql_name(upstream["master"].pop())
+    detail = upstream["detail"].pop()
+    master = upstream["master"].pop()
     from_clause = f"{detail} as detail\n{JOIN_KEYWORDS[join_type]} {master} as master"
     return f"{select(columns, from_clause)}\n    on {condition}"
 
@@ -373,10 +410,95 @@ def check_join_condition(tree, side_of):
         raise Unsupported("only `master port = detail port` comparisons are supported")
 
 
+def router(mapping, instance, relation_for):
+    """A Router sends each row to every group whose condition it meets.
+
+    So a row can go to several groups. The default group gets the rows that meet
+    no condition, including those where a condition is NULL.
+
+    Returns {CTE name: SQL}, one entry per output group that something reads.
+    """
+    transformation, _ = read_transformation(mapping, instance, ROUTER_SETTINGS)
+    upstream, feeds = single_input(mapping, instance)
+
+    # The condition of every group, also unread ones: the default group needs them all.
+    conditions = {}
+    for group in transformation.groups:
+        if group.group_type == "OUTPUT":
+            with reported_at(f"{instance.name}: group {group.name}"):
+                tree = parse(group.expression)
+                if has_aggregate(tree):
+                    raise Unsupported("aggregate function in a group condition")
+                conditions[group.name] = expression_sql(mapping, transformation, tree, feeds)
+
+    used = used_ports(mapping, instance)
+    ctes = {}
+    for group in sorted(transformation.groups, key=lambda g: g.order):
+        outputs = [p for p in used if p.group == group.name]
+        if not outputs:
+            continue  # the input group, or an output group that nothing reads
+        if group.group_type == "OUTPUT/DEFAULT":
+            # `is not true` holds for both false and NULL.
+            where = "\n    and ".join(f"({c}) is not true" for c in conditions.values())
+        else:
+            where = conditions[group.name]
+
+        columns = []
+        for port in outputs:
+            # REF_FIELD names the input port that this output port copies.
+            if port.ref_field not in feeds:
+                raise Unsupported(f"{instance.name}: port {port.ref_field} is not connected")
+            columns.append(column(feeds[port.ref_field], port.name))
+        name = cte_name(mapping, instance.name, outputs[0].name)
+        ctes[name] = f"{select(columns, upstream)}\nwhere {where}"
+    return ctes
+
+
+def union(mapping, instance, relation_for):
+    """A Union stacks the rows of its input groups and keeps duplicates.
+
+    FIELDDEPENDENCY elements say which input port fills which output port. The
+    result has no row order, so any sorting done before a Union is lost.
+    """
+    transformation, _ = read_transformation(mapping, instance, UNION_SETTINGS)
+    outputs = used_ports(mapping, instance)
+    input_groups = sorted(
+        (g for g in transformation.groups if g.group_type == "INPUT"), key=lambda g: g.order
+    )
+
+    selects = []
+    for group in input_groups:
+        inputs = {p.name for p in transformation.ports if p.group == group.name}
+        incoming = [c for c in mapping.incoming(instance.name) if c.to_port in inputs]
+        if not incoming:
+            continue  # nothing is connected to this group, so it brings no rows
+        upstream = {cte_name(mapping, c.from_instance, c.from_port) for c in incoming}
+        if len(upstream) != 1:
+            raise Unsupported(
+                f"{instance.name}: group {group.name} fed by {len(upstream)} instances"
+            )
+        feeds = {c.to_port: sql_name(c.from_port) for c in incoming}
+
+        columns = []
+        for output in outputs:
+            matches = [
+                i for i, o in transformation.field_dependencies if o == output.name and i in inputs
+            ]
+            if len(matches) != 1:
+                raise Unsupported(
+                    f"{instance.name}: group {group.name} has {len(matches)} input ports "
+                    f"for {output.name}, expected 1"
+                )
+            # PowerCenter passes NULL on from an input port with no connector.
+            columns.append(column(feeds.get(matches[0], "null"), output.name))
+        selects.append(select(columns, upstream.pop()))
+    return "\nunion all\n".join(selects)
+
+
 def target(mapping, instance, definition):
     """The final select of a model: the target table's columns, in its order."""
     incoming = mapping.incoming(instance.name)
-    upstream = {c.from_instance for c in incoming}
+    upstream = {cte_name(mapping, c.from_instance, c.from_port) for c in incoming}
     if len(upstream) != 1:
         raise Unsupported(f"{instance.name}: target fed by {len(upstream)} instances, expected 1")
     feeds = {c.to_port: c.from_port for c in incoming}
@@ -388,10 +510,11 @@ def target(mapping, instance, definition):
         else:
             expression = "null"  # PowerCenter loads NULL into an unconnected column
         columns.append(column(expression, target_column.name))
-    return select(columns, sql_name(upstream.pop()))
+    return select(columns, upstream.pop())
 
 
-# Transformation type -> function(mapping, instance, relation_for) returning the CTE's SQL.
+# Transformation type -> function(mapping, instance, relation_for) returning the CTE's
+# SQL. A Router returns several CTEs, as {name: SQL}.
 TRANSLATORS = {
     "Source Qualifier": source_qualifier,
     "Expression": expression,
@@ -399,4 +522,6 @@ TRANSLATORS = {
     "Aggregator": aggregator,
     "Sorter": sorter,
     "Joiner": joiner,
+    "Router": router,
+    "Custom Transformation (Union Transformation)": union,
 }

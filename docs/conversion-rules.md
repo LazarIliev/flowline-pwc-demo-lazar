@@ -10,8 +10,8 @@
 | Joiner, Detail Outer / Full Outer | detail `right join` / `full join` master (not used by the sample) |
 | Aggregator | `group by` the group-by ports |
 | Sorter | pass-through (`distinct` if set); sort keys are carried forward for window functions |
-| Router | one CTE per output group with its own `where`; the default group takes rows matching no group |
-| Union (a Custom Transformation) | `union all`, columns matched by position within each input group |
+| Router | one CTE per output group that is read, named `<router>__<group>`, with its own `where`; a row can be in several groups; the default group takes rows matching no group, including rows where a condition is NULL |
+| Union (a Custom Transformation) | `union all`; the XML's `FIELDDEPENDENCY` elements say which input port fills which output column (in the sample this is the same as matching by position within the group); an unconnected input port gives NULL, and a group with nothing connected gives no rows |
 | Target | the model's final `select`, materialised as a table (the mappings truncate before each load) |
 
 ## Reported as unsupported
@@ -23,6 +23,7 @@ The target is skipped, with the reason, when it needs any of these:
 - A stateful variable port: one that reads itself or a variable defined below it (until ADR 0005 is implemented).
 - An Aggregator without group-by ports, or an output that reads a column which is neither grouped by nor aggregated.
 - A Sorter with Distinct that ignores letter case.
+- A Custom Transformation other than a Union, or a Union where an input group does not have exactly one input port for each output column.
 - A join condition other than `master port = detail port`, optionally several joined by `AND`.
 
 ## Join warning

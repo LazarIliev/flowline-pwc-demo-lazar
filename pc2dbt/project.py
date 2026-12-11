@@ -100,21 +100,14 @@ def upstream_instances(mapping, instance_name):
     return ordered
 
 
-def _type_name(mapping, instance):
-    """The transformation type, plus which kind it is for a Custom Transformation."""
-    template = mapping.transformations[instance.definition].template
-    return f"{instance.type} ({template})" if template else instance.type
-
-
 def build_model(repository, mapping, target_instance, written_tables):
     """Build the SQL for one target, or raise Unsupported."""
     steps = upstream_instances(mapping, target_instance.name)
 
     if not steps:
         raise Unsupported(f"{target_instance.name}: nothing but a source feeds this target")
-    unknown = sorted(
-        {_type_name(mapping, s) for s in steps if s.type not in translate.TRANSLATORS}
-    )
+    types = {s.name: translate.type_name(mapping, s) for s in steps}
+    unknown = sorted(set(types.values()) - set(translate.TRANSLATORS))
     if unknown:
         raise Unsupported(f"unsupported transformation type: {', '.join(unknown)}")
 
@@ -135,10 +128,16 @@ def build_model(repository, mapping, target_instance, written_tables):
         sources.add((schema, table))
         return f"{{{{ source('{schema}', '{table}') }}}}"
 
-    ctes = []
+    bodies = {}  # CTE name -> SQL, in the order they will be written
     for step in steps:
-        body = translate.TRANSLATORS[step.type](mapping, step, relation_for)
-        ctes.append(f"{sql_name(step.name)} as (\n{textwrap.indent(body, '    ')}\n)")
+        result = translate.TRANSLATORS[types[step.name]](mapping, step, relation_for)
+        # A Router returns several named CTEs; every other step returns just one.
+        parts = result if isinstance(result, dict) else {sql_name(step.name): result}
+        for name, body in parts.items():
+            if name in bodies:
+                raise Unsupported(f"two steps would both become the CTE {name}")
+            bodies[name] = body
+    ctes = [f"{name} as (\n{textwrap.indent(body, '    ')}\n)" for name, body in bodies.items()]
 
     definition = repository.targets[target_instance.definition]
     final_select = translate.target(mapping, target_instance, definition)

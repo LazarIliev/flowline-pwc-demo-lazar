@@ -33,7 +33,7 @@ output/           generated dbt project, committed so reviewers can read it
 | 2 | 45 | Expression parser | Unit tests pass for nesting, strings with commas, `$$` variables, unknown function; every expression in the XML parses |
 | 3 | 40 | Expression, Filter, Aggregator, Sorter, Joiner; skip-and-report | `dbt build` succeeds for the models that need only these; the rest are listed as unsupported |
 | 4 | 20 | Router, Union | `stg_locations` builds with one row per store |
-| 5 | 30 | Variable ports, both warnings, conversion report | All 16 models build; report names both variable-port cases and the join case |
+| 5 | 30 | Variable ports, three warnings (variable ports, join direction, crossed connectors), conversion report | All 16 models build; report names both variable-port cases, the join cases and the crossed connectors |
 | 6 | 20 | End-to-end test, then reference comparison | `pytest` passes from a clean checkout |
 | 7 | 30 | README, mitigation notes, conversation export | You can follow the README from scratch |
 
@@ -58,8 +58,10 @@ Checked against the sample CSVs. These follow from a faithful conversion and are
 | `unique_customers` is 0 | Same |
 | `orders` and `order_financials` are missing the 483 orders that have no items | The `JNR_ORDERS_ITEMS_AGG` joiner in both marts mappings has orders as Master, so they are dropped when unmatched |
 | In `stg_orders` and `stg_products`, the `*_cents` columns hold dollars and the others hold cents | The connectors into those targets are crossed. Everything downstream (such as `lifetime_spend` and `product_price`) is therefore in cents, while supply costs are in dollars |
-| `customer_360` and `product_daily_performance` have values under the wrong column names (not yet built) | Crossed connectors into those targets too |
+| `customer_360` and `product_daily_performance` have values under the wrong column names (`customer_360` is not yet built) | Crossed connectors into those targets too |
 | `is_perishable` is always 0 | The mapping tests for `'Y'` or `'1'`; the CSV holds `True`/`False` (load the column as text) |
+| All six stores get region `AMER`; the Router's APAC and EMEA groups are empty | Every tax rate in the sample is below 0.09 |
+| Every order lands in the high-value band and the standard band is empty (not yet built) | `ORDER_TOTAL` is in cents (see crossed connectors) but the Router splits at 50; the smallest total is 416 |
 | Customers without orders would be dropped, but the sample has none | `JNR_CUSTOMERS_ORDERS` join direction; test with a made-up fixture |
 
 ## Mitigation after conversion
