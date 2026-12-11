@@ -1,0 +1,18 @@
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Downloaded data and local databases
+data/
+*.duckdb
+*.duckdb.wal
+
+# dbt build artefacts
+target/
+logs/
+dbt_packages/
+.user.yml
+
+# macOS
+.DS_Store

@@ -1,0 +1,4 @@
+# Development only. The converter itself uses just the Python standard library.
+pytest==9.2.0
+dbt-duckdb==1.11.1
+duckdb==2.0.1

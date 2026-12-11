@@ -1,0 +1,2 @@
+# Keep the PowerCenter export byte-for-byte as received (it has Windows line endings).
+*.xml -text
