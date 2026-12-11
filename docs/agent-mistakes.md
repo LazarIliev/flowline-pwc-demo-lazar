@@ -25,3 +25,9 @@ A log of real mistakes, added when they happen. Each entry says what the agent d
 - **What happened:** in the expression printer the agent gave `NOT` the same binding strength as a minus sign. That is how PowerCenter reads it, but in SQL `NOT` binds more loosely than `=`. So PowerCenter's `NOT A = 0`, meaning `(NOT A) = 0`, was printed as `not a = 0`, which SQL reads as `not (a = 0)`. No expression in the sample XML has this shape, so only a test could find it.
 - **How it was caught:** a unit test written for exactly this difference (`test_not_binds_tighter_than_comparison_as_in_powercenter`) failed on its first run.
 - **Fix:** `NOT` now has its own, loose SQL level (`NOT_LEVEL` in `pc2dbt/expressions.py`), so it is wrapped in parentheses when it is part of a comparison or sum.
+
+## 5. The default database name did not match the data script (milestone 1, fixed in milestone 3)
+
+- **What happened:** the agent gave the converter's `--database` option the default `data/warehouse.duckdb`, while the data script it had written earlier created `data/jaffle_shop.duckdb`. Without the flag, `dbt build` could not find the raw tables. It went unseen because the committed `output/` had been generated with the flag.
+- **How it was caught:** in review after milestone 2.
+- **Fix:** the data script now creates `data/warehouse.duckdb`, so the converter keeps a default with nothing specific to the sample in it. A test checks that the two stay the same.

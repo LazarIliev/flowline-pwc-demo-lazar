@@ -47,6 +47,7 @@ class Port:
     ref_field: str  # router: the input port an output port copies
     is_sort_key: bool
     sort_direction: str
+    default_value: str  # what PowerCenter uses for a NULL input or a failed calculation
 
 
 @dataclass
@@ -230,6 +231,7 @@ def _parse_port(element):
         ref_field=element.get("REF_FIELD", ""),
         is_sort_key=element.get("ISSORTKEY") == "YES",
         sort_direction=element.get("SORTDIRECTION", ""),
+        default_value=element.get("DEFAULTVALUE", ""),
     )
 
 

@@ -50,3 +50,4 @@ Don't write any code until I approve the plan.
 |---|---|
 | After milestone 0 | "yes, start milestone 1 with new agent" |
 | After milestone 1 (the generated project did not run because of a `ref()` to a skipped model) | "yes, make the skip fix with new agent and after that start milestone 2 with new agent" |
+| After milestone 2 | "yes, start milestone 3, including that fix with new agent" (the fix: default database filename did not match the data script) |

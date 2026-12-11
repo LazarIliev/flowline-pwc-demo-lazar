@@ -25,7 +25,8 @@ TYPE_OVERRIDES = {"raw_supplies": {"perishable": "VARCHAR"}}
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 CSV_DIR = DATA_DIR / "csv"
-DATABASE = DATA_DIR / "jaffle_shop.duckdb"
+# The converter's default --database, so the generated project finds it without a flag.
+DATABASE = DATA_DIR / "warehouse.duckdb"
 
 
 def download(table):

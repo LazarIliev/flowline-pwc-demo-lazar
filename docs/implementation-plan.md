@@ -57,6 +57,8 @@ Checked against the sample CSVs. These follow from a faithful conversion and are
 | Order counter never restarts per customer | Variable ports in the wrong order |
 | `unique_customers` is 0 | Same |
 | `orders` and `order_financials` are missing the 483 orders that have no items | The `JNR_ORDERS_ITEMS_AGG` joiner in both marts mappings has orders as Master, so they are dropped when unmatched |
+| In `stg_orders` and `stg_products`, the `*_cents` columns hold dollars and the others hold cents | The connectors into those targets are crossed. Everything downstream (such as `lifetime_spend` and `product_price`) is therefore in cents, while supply costs are in dollars |
+| `customer_360` and `product_daily_performance` have values under the wrong column names (not yet built) | Crossed connectors into those targets too |
 | `is_perishable` is always 0 | The mapping tests for `'Y'` or `'1'`; the CSV holds `True`/`False` (load the column as text) |
 | Customers without orders would be dropped, but the sample has none | `JNR_CUSTOMERS_ORDERS` join direction; test with a made-up fixture |
 
@@ -83,7 +85,8 @@ Re-running the converter overwrites hand edits. Before cut-over, fix the mapping
 - Division by zero: PowerCenter rejects the row, DuckDB returns infinity for `/` and fails for `%`.
 - PowerCenter's true and false are the numbers 1 and 0. DuckDB has a boolean type, so arithmetic on a comparison (`(A > 1) + 1`) fails when the model runs.
 - A `$$` variable is a dbt variable: values from PowerCenter parameter files are not read, only the mapping's default (override with `--vars`).
-- Number precision and rounding, since there are no casts to target types.
+- Number precision and rounding, since there are no casts to target types or to port types (including variable ports).
+- A port's default value for a failed calculation (for example 0 instead of rejecting the row) is not applied.
 - Ties in sort keys make window results non-deterministic.
 - Transformation types and options absent from this XML are untested against real exports.
 

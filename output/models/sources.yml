@@ -5,3 +5,7 @@ sources:
     schema: raw
     tables:
       - name: raw_customers
+      - name: raw_items
+      - name: raw_orders
+      - name: raw_products
+      - name: raw_supplies

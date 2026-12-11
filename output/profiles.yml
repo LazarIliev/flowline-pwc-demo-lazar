@@ -3,4 +3,4 @@ flowline_demo_jaffleshop:
   outputs:
     dev:
       type: duckdb
-      path: "data/jaffle_shop.duckdb"
+      path: "data/warehouse.duckdb"

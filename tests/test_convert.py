@@ -1,3 +1,4 @@
+import runpy
 from pathlib import Path
 
 import duckdb
@@ -128,6 +129,16 @@ def test_cli_writes_project_and_fails_when_something_is_skipped(tmp_path, capsys
     assert "- name: books" in (out / "models" / "sources.yml").read_text()
     assert "send_anonymous_usage_stats: false" in (out / "dbt_project.yml").read_text()
     assert 'path: "data/library.duckdb"' in (out / "profiles.yml").read_text()
+
+
+def test_default_database_is_the_one_the_data_script_creates(tmp_path):
+    root = FIXTURES.parent.parent
+    created = runpy.run_path(str(root / "scripts" / "load_data.py"))["DATABASE"]
+
+    main([str(FIXTURE), "-o", str(tmp_path)])
+
+    default = created.relative_to(root).as_posix()
+    assert f'path: "{default}"' in (tmp_path / "profiles.yml").read_text()
 
 
 def test_rerun_removes_old_models_but_not_hand_written_ones(tmp_path):

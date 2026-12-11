@@ -100,13 +100,21 @@ def upstream_instances(mapping, instance_name):
     return ordered
 
 
+def _type_name(mapping, instance):
+    """The transformation type, plus which kind it is for a Custom Transformation."""
+    template = mapping.transformations[instance.definition].template
+    return f"{instance.type} ({template})" if template else instance.type
+
+
 def build_model(repository, mapping, target_instance, written_tables):
     """Build the SQL for one target, or raise Unsupported."""
     steps = upstream_instances(mapping, target_instance.name)
 
     if not steps:
         raise Unsupported(f"{target_instance.name}: nothing but a source feeds this target")
-    unknown = sorted({s.type for s in steps if s.type not in translate.TRANSLATORS})
+    unknown = sorted(
+        {_type_name(mapping, s) for s in steps if s.type not in translate.TRANSLATORS}
+    )
     if unknown:
         raise Unsupported(f"unsupported transformation type: {', '.join(unknown)}")
 
